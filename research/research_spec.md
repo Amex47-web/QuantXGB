@@ -30,6 +30,9 @@ _Why is H1 (PRD §4.1) worth testing? What would convince you it is false?_
 | Q10 | Risk-free | DGS3MO (PIT) | | |
 | — | Cost scenarios | 5 / 10 / 20 bps one-way | | |
 | — | Macro release lag | +1 session after ALFRED `realtime_start` | | |
+| — | NFCI feature (no vintages before 2011-05-25) | included | | |
+| — | Validation | 5y min train / 6m test / 5-session embargo | | |
+| — | Optimiser | mean-variance, Ledoit–Wolf, λ = 5, γ = 0.001 | | |
 | — | Tuning | disabled; 40 trials when enabled | | |
 
 ## 3. Data verification log (Stage 1 exit criterion)
