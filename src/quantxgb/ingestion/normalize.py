@@ -46,6 +46,46 @@ PRICE_COLUMNS = [
 ]
 
 
+CORRECTION_SCHEMA = {
+    "ticker": pl.String,
+    "ex_date": pl.Date,
+    "raw_close": pl.Float64,
+    "raw_dividend": pl.Float64,
+    "corrected_dividend": pl.Float64,
+    "source": pl.String,
+}
+
+
+def apply_dividend_corrections(
+    raw: pl.DataFrame, ticker: str, corrections: pl.DataFrame
+) -> tuple[pl.DataFrame, list[dt.date], list[dt.date]]:
+    """Replace documented vendor errors in ``dividends`` (raw snapshots are never modified).
+
+    A correction applies only if the raw bar still shows the recorded close (within 0.1%)
+    and the recorded wrong dividend, so it switches itself off if the vendor fixes the
+    record or a later split rescales it. Returns (frame, applied dates, unmatched dates).
+    """
+    applied: list[dt.date] = []
+    unmatched: list[dt.date] = []
+    for c in corrections.filter(pl.col("ticker") == ticker).iter_rows(named=True):
+        hit = (
+            (pl.col("date") == c["ex_date"])
+            & ((pl.col("close") / c["raw_close"] - 1.0).abs() < 1e-3)
+            & ((pl.col("dividends").fill_null(0.0) - c["raw_dividend"]).abs() < 1e-4)
+        )
+        if raw.filter(hit).height != 1:
+            unmatched.append(c["ex_date"])
+            continue
+        raw = raw.with_columns(
+            pl.when(hit)
+            .then(pl.lit(c["corrected_dividend"]))
+            .otherwise(pl.col("dividends"))
+            .alias("dividends")
+        )
+        applied.append(c["ex_date"])
+    return raw, applied, unmatched
+
+
 def normalize_prices(
     raw: pl.DataFrame,
     ticker: str,

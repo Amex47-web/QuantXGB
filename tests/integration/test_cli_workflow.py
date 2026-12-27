@@ -16,7 +16,7 @@ from quantxgb.ingestion.pipeline import build_curated, calendar_sessions
 from quantxgb.ingestion.store import CuratedStore
 from quantxgb.reporting.report import write_run_report
 from quantxgb.research.dataset import assemble, load_dataset, save_dataset
-from quantxgb.research.runs import list_runs, resolve_run
+from quantxgb.research.runs import list_runs, read_manifest, resolve_run
 from quantxgb.research.scoring import HoldoutLocked, evaluate_holdout, score_live
 from quantxgb.synthetic import (
     SyntheticSpec,
@@ -26,6 +26,7 @@ from quantxgb.synthetic import (
 )
 from quantxgb.tracking.trial_log import TrialLog
 from quantxgb.utils.calendar import business_day_sessions
+from quantxgb.utils.io import write_json
 
 pytestmark = pytest.mark.slow
 
@@ -116,10 +117,27 @@ def test_backtest_report_and_score(workflow) -> None:  # type: ignore[no-untyped
     assert (live / "meta.json").exists()
 
 
-def test_holdout_is_one_shot(workflow) -> None:  # type: ignore[no-untyped-def]
+def _crash(*_a: object, **_k: object) -> None:
+    raise RuntimeError("crash")
+
+
+def test_holdout_is_one_shot(workflow, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
     cfg, _, run_dir = workflow
     ds, _ = load_dataset(cfg)
     store = CuratedStore(cfg.curated_dir)
+    manifest = read_manifest(run_dir)
+    with pytest.raises(HoldoutLocked, match="max_folds"):  # the fixture is a 2-fold debug run
+        evaluate_holdout(run_dir, ds, store.prices(), store.macro(), cfg)
+    write_json({**manifest, "max_folds": None}, run_dir / "manifest.json")
+    # a crash after scoring must not leave a free second look
+    with monkeypatch.context() as mp:
+        mp.setattr("quantxgb.backtest.runner.run_backtests", _crash)
+        with pytest.raises(RuntimeError, match="crash"):
+            evaluate_holdout(run_dir, ds, store.prices(), store.macro(), cfg)
+    with pytest.raises(HoldoutLocked, match="already evaluated"):
+        evaluate_holdout(run_dir, ds, store.prices(), store.macro(), cfg)
+    (cfg.artifacts_dir / "holdout" / "LOCK.json").unlink()
+    (cfg.artifacts_dir / "holdout" / "history.jsonl").unlink()
     metrics = evaluate_holdout(run_dir, ds, store.prices(), store.macro(), cfg)
     assert "xgb_ndcg" in metrics["models"] and "backtest" in metrics
     assert (cfg.artifacts_dir / "holdout" / "LOCK.json").exists()
@@ -137,5 +155,5 @@ def test_holdout_rejects_config_drift(workflow, tmp_path: Path) -> None:  # type
     drifted = cfg.model_copy(update={"labels": cfg.labels.model_copy(update={"horizon": 5})})
     ds, _ = load_dataset(cfg)
     store = CuratedStore(cfg.curated_dir)
-    with pytest.raises(HoldoutLocked, match="differ"):
+    with pytest.raises(HoldoutLocked, match="differ"):  # freezing alone is not drift
         evaluate_holdout(run_dir, ds, store.prices(), store.macro(), drifted)

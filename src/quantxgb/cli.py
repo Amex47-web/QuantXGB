@@ -177,6 +177,7 @@ def _train(
         hypothesis=hypothesis,
         shuffle_labels=shuffle_labels,
         drop_families=drop,
+        max_folds=max_folds,
         n_features=len(ds.feature_names),
         data_hash=meta.get("data_hash"),
         dataset_hash=meta.get("dataset_hash"),
@@ -204,6 +205,7 @@ def _train(
             TrialLog(cfg.artifacts_dir),
             shuffle_labels=shuffle_labels,
             max_folds=max_folds,
+            drop_families=drop,
         )
     return run_dir
 
@@ -261,10 +263,13 @@ def _backtest(cfg: AppConfig, run_dir: Path) -> Path:
     from quantxgb.backtest.runner import run_backtests
     from quantxgb.ingestion.store import CuratedStore
     from quantxgb.research.dataset import load_dataset
+    from quantxgb.research.runs import read_manifest
     from quantxgb.tracking.trial_log import TrialLog
     from quantxgb.utils.calendar import trading_sessions
 
     ds, _ = load_dataset(cfg)
+    manifest = read_manifest(run_dir)
+    tags = {k: manifest.get(k) for k in ("shuffle_labels", "drop_families", "max_folds")}
     store = CuratedStore(cfg.curated_dir)
     preds = pl.read_parquet(run_dir / "predictions.parquet")
     quant = pl.read_parquet(run_dir / "quantiles.parquet")
@@ -285,6 +290,7 @@ def _backtest(cfg: AppConfig, run_dir: Path) -> Path:
         quantiles=quant,
         trial_log=TrialLog(cfg.artifacts_dir),
         run_id=run_dir.name,
+        trial_tags=tags,
     )
     return run_dir / "backtest"
 

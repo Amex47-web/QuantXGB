@@ -1,0 +1,8 @@
+ticker,ex_date,raw_close,raw_dividend,corrected_dividend,source
+SHY,2012-11-01,84.4000,0.0,0.022259,iShares sponsor distribution table (ishares.com fund page 239452)
+TLT,2012-11-01,122.3500,0.0,0.269553,iShares sponsor distribution table (ishares.com fund page 239454)
+LQD,2012-11-01,122.4800,0.0,0.378397,iShares sponsor distribution table (ishares.com fund page 239566)
+HYG,2012-11-01,92.5400,0.0,0.510521,iShares sponsor distribution table (ishares.com fund page 239565)
+TIP,2008-04-03,108.2800,0.632,0.0,Phantom duplicate of 2008-04-01; absent from the iShares table (fund page 239467)
+QQQ,2010-06-25,45.2700,0.089,0.0,Phantom duplicate of 2010-06-18; third-party source only (dividendvision.com qqq-dividend-history)
+QQQ,2020-09-21,267.5100,0.0,0.38824,Missing quarterly distribution; third-party source only (dividendvision.com qqq-dividend-history)

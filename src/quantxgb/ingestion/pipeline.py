@@ -8,7 +8,12 @@ import polars as pl
 
 from quantxgb.config import AppConfig, Secrets
 from quantxgb.ingestion.base import MacroProvider, PriceProvider, RawStore
-from quantxgb.ingestion.normalize import normalize_macro, normalize_prices
+from quantxgb.ingestion.normalize import (
+    CORRECTION_SCHEMA,
+    apply_dividend_corrections,
+    normalize_macro,
+    normalize_prices,
+)
 from quantxgb.ingestion.store import CuratedStore
 from quantxgb.utils.calendar import trading_sessions
 from quantxgb.utils.io import get_logger, write_json
@@ -66,6 +71,14 @@ def default_providers(cfg: AppConfig) -> tuple[PriceProvider, MacroProvider | No
     return YFinanceProvider(), macro
 
 
+def load_corrections(cfg: AppConfig) -> pl.DataFrame:
+    """Source-cited dividend corrections (``research/data_corrections.csv``), if any."""
+    path = cfg.root / "research" / "data_corrections.csv"
+    if not path.exists():
+        return pl.DataFrame(schema=CORRECTION_SCHEMA)
+    return pl.read_csv(path, schema=CORRECTION_SCHEMA)
+
+
 def build_curated(
     cfg: AppConfig, price_provider: str = "yfinance", macro_provider: str = "fred"
 ) -> DQReport:
@@ -74,13 +87,25 @@ def build_curated(
     sessions = calendar_sessions(cfg)
     frames: list[pl.DataFrame] = []
     extra: list[Issue] = []
+    corrections = load_corrections(cfg)
     for asset in cfg.data.universe:
         rec = raw.latest(price_provider, asset.ticker)
         if rec is None:
             extra.append(Issue("missing_raw", "fail", asset.ticker, "no raw snapshot"))
             continue
+        bars, applied, unmatched = apply_dividend_corrections(
+            raw.read(rec), asset.ticker, corrections
+        )
+        for check, days, text in (
+            ("dividend_corrected", applied, "documented vendor error corrected"),
+            ("correction_unmatched", unmatched, "correction not applied: raw bar differs"),
+        ):
+            if days:
+                extra.append(
+                    Issue(check, "warn", asset.ticker, text, len(days), [str(d) for d in days])
+                )
         df, off = normalize_prices(
-            raw.read(rec),
+            bars,
             asset.ticker,
             asset.asset_class,
             sessions,

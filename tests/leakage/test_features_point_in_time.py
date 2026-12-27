@@ -19,6 +19,7 @@ import pytest
 from quantxgb.config import AppConfig
 from quantxgb.features.build import build_features
 from quantxgb.synthetic import SyntheticData
+from quantxgb.utils.calendar import weekly_decision_dates
 
 
 def _compare(a: pl.DataFrame, b: pl.DataFrame, cols: list[str], cutoff: dt.date) -> list[str]:
@@ -37,8 +38,11 @@ def _compare(a: pl.DataFrame, b: pl.DataFrame, cols: list[str], cutoff: dt.date)
 
 
 def _cutoffs(data: SyntheticData) -> list[dt.date]:
+    """Cutoffs are decision dates: features exist only there, so any later cutoff would
+    hide a look-ahead shorter than the gap to the previous decision date."""
     d = sorted(data.prices["date"].unique().to_list())
-    return [d[int(len(d) * q)] for q in (0.45, 0.7, 0.9)]
+    decisions = weekly_decision_dates(data.sessions)
+    return [max(x for x in decisions if x <= d[int(len(d) * q)]) for q in (0.45, 0.7, 0.9)]
 
 
 @pytest.fixture(scope="module")
@@ -97,3 +101,19 @@ def test_future_perturbation_invariance(
     pert = build_features(perturbed, macro, small_cfg, small_data.sessions)
     bad = _compare(full_build.matrix, pert.matrix, full_build.feature_names, cutoff)
     assert not bad, f"features at <= t react to perturbations after t: {bad}"
+
+
+@pytest.mark.parametrize("k", [1, 2, 3, 5])
+def test_harness_detects_a_planted_look_ahead(
+    small_cfg: AppConfig,
+    small_data: SyntheticData,
+    k: int,
+) -> None:
+    """Mutation check: a feature that peeks k >= 1 sessions ahead must be caught."""
+    peek = pl.col("close").shift(-k).over("ticker").alias("peek")
+    for cutoff in _cutoffs(small_data):
+        full = small_data.prices.sort("ticker", "date").with_columns(peek)
+        trunc = full.filter(pl.col("date") <= cutoff).with_columns(peek)
+        decisions = weekly_decision_dates(small_data.sessions)
+        on_decisions = pl.col("date").is_in(decisions)
+        assert _compare(full.filter(on_decisions), trunc.filter(on_decisions), ["peek"], cutoff)

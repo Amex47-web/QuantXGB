@@ -26,6 +26,7 @@ import numpy as np
 import polars as pl
 
 from quantxgb.config import AppConfig
+from quantxgb.evaluation.hypothesis_tests import evaluate_h1_h3, tail_loss_vs_vol_baseline
 from quantxgb.evaluation.signal_metrics import (
     historical_quantile_baseline,
     ic_summary,
@@ -97,10 +98,8 @@ def _shuffle_labels(df: pl.DataFrame, seed: int) -> pl.DataFrame:
         perm = rng.permutation(g.height)
         parts.append(
             g.with_columns(
-                [
-                    pl.Series(c, g[c].to_numpy()[perm])
-                    for c in ("fwd_ret", "fwd_xs_ret", "fwd_grade")
-                ]
+                # gather keeps nulls and dtypes (a numpy round trip turned nulls into NaN)
+                [g[c].gather(perm) for c in ("fwd_ret", "fwd_xs_ret", "fwd_grade")]
             )
         )
     return pl.concat(parts).sort(["date", "ticker"])
@@ -210,6 +209,7 @@ def run_walk_forward(
     trial_log: TrialLog | None = None,
     shuffle_labels: bool = False,
     max_folds: int | None = None,
+    drop_families: list[str] | None = None,
 ) -> RunResult:
     splits = cfg.backtest.splits
     dev = development_view(ds.frame, splits)
@@ -259,6 +259,12 @@ def run_walk_forward(
     importance = pl.concat(shap_rows)
 
     metrics = aggregate_metrics(predictions, quantiles, regime_df, dev, ds, cfg, folds)
+    metrics["hypothesis_tests"] = {
+        **evaluate_h1_h3(predictions, dev, regime_df, XGBAlphaRanker(cfg.model.ranker).name),
+        "h2_tail_loss_minus_vol_baseline": tail_loss_vs_vol_baseline(
+            quantiles, dev, folds, cfg.labels.horizon
+        ),
+    }
     metrics["n_folds"] = len(folds)
     metrics["shuffle_labels"] = shuffle_labels
 
@@ -285,6 +291,8 @@ def run_walk_forward(
             config_hash=cfg.section_hash("features", "labels", "model", "validation"),
             ic_mean_xgb=metrics["models"].get(final.ranker.name, {}).get("ic_mean"),
             shuffle_labels=shuffle_labels,
+            drop_families=drop_families or [],
+            max_folds=max_folds,
         )
     if tracker:
         flat = {

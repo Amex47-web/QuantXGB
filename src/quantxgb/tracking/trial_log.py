@@ -48,9 +48,16 @@ class TrialLog:
         self, exclude_baselines: bool = True, key: str = "sr_per_period"
     ) -> list[float]:
         """Per-period SR (``sr_per_period``, or ``active_sr_per_period`` vs. equal weight)
-        of every model strategy configuration ever backtested."""
+        of every distinct model strategy configuration ever backtested. Shuffled-label sanity
+        runs are not trials, and an identical re-backtest of a run is counted once (the log
+        itself keeps every row)."""
         out = []
+        seen: set[tuple[Any, ...]] = set()
         for r in self.records("strategy"):
+            ident = (r["run_id"], r.get("strategy"), r.get("config_hash"))
+            if r.get("shuffle_labels") or ident in seen:
+                continue
+            seen.add(ident)
             if exclude_baselines and r.get("is_baseline"):
                 continue
             sr = r.get(key)

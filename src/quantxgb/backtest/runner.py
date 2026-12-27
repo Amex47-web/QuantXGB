@@ -90,6 +90,7 @@ def run_backtests(
     out_dir: Path,
     quantiles: pl.DataFrame | None = None,
     trial_log: TrialLog | None = None,
+    trial_tags: dict[str, Any] | None = None,
     run_id: str = "",
     label: str = "oos",
 ) -> BacktestOutput:
@@ -192,6 +193,7 @@ def run_backtests(
                 sr_per_period=m["by_cost"][base].get("sr_per_period"),
                 active_sr_per_period=m["by_cost"][base].get("active_sr_per_period"),
                 config_hash=cfg.section_hash("features", "labels", "model", "backtest"),
+                **(trial_tags or {}),
             )
 
     def srs(key: str) -> np.ndarray:

@@ -14,6 +14,7 @@ import numpy as np
 import polars as pl
 
 from quantxgb.config import AppConfig
+from quantxgb.evaluation.hypothesis_tests import evaluate_h1_h3
 from quantxgb.evaluation.signal_metrics import ic_summary, quantile_metrics, rank_ic_by_date
 from quantxgb.research.dataset import Dataset
 from quantxgb.research.runs import RESEARCH_SECTIONS, read_manifest
@@ -95,6 +96,10 @@ def check_holdout_preconditions(cfg: AppConfig, run_dir: Path, override_reason: 
         raise HoldoutLocked("current configs differ from the run's configs — retrain first")
     if manifest.get("shuffle_labels"):
         raise HoldoutLocked("cannot evaluate the holdout with a shuffled-label sanity run")
+    if manifest.get("max_folds") is not None or manifest.get("drop_families"):
+        raise HoldoutLocked(
+            "cannot evaluate the holdout with a max_folds debug run or a drop_families ablation"
+        )
     lock = holdout_lock_path(cfg)
     if lock.exists() and not override_reason:
         prev = read_json(lock)
@@ -119,6 +124,15 @@ def evaluate_holdout(
     rows = ds.frame.filter(pl.col("date").is_between(h.start, h.end, closed="both"))
     if rows.height == 0:
         raise ValueError("no data in the holdout period")
+    # Lock before anything is scored: a crash later must not leave a free second look.
+    started = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+    lock = {"run_id": run_dir.name, "evaluated_at": started, "override_reason": override_reason}
+    write_json({**lock, "status": "started"}, holdout_lock_path(cfg))
+    with (cfg.artifacts_dir / "holdout" / "history.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(
+            json.dumps({"run_id": run_dir.name, "override_reason": override_reason, "at": started})
+            + "\n"
+        )
     fm = load_final(run_dir)
     out = score_rows(fm, ds, rows, cfg)
     labels = rows.select(
@@ -143,6 +157,7 @@ def evaluate_holdout(
     }
     for (model,), g in preds.group_by(["model"]):
         metrics["models"][str(model)] = ic_summary(rank_ic_by_date(g), nw)
+    metrics["hypothesis_tests"] = evaluate_h1_h3(preds, rows, out["regimes"], fm.ranker.name)
     lab = quant.filter(pl.col("fwd_ret").is_not_null())
     if lab.height:
         cols = [quantile_col(a) for a in cfg.model.quantile.alphas]
@@ -173,25 +188,7 @@ def evaluate_holdout(
     )
     metrics["backtest"] = bt.metrics
     write_json(metrics, hdir / "metrics.json")
-    write_json(
-        {
-            "run_id": run_dir.name,
-            "evaluated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
-            "override_reason": override_reason,
-        },
-        holdout_lock_path(cfg),
-    )
-    with (cfg.artifacts_dir / "holdout" / "history.jsonl").open("a", encoding="utf-8") as fh:
-        fh.write(
-            json.dumps(
-                {
-                    "run_id": run_dir.name,
-                    "override_reason": override_reason,
-                    "at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
-                }
-            )
-            + "\n"
-        )
+    write_json({**lock, "status": "completed"}, holdout_lock_path(cfg))
     return metrics
 
 

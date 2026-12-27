@@ -86,6 +86,10 @@ def macro_feature_table(
 def _vintage_consistent(
     s: pl.DataFrame, spec: MacroFeatureSpec, sessions: list[dt.date], lag: int
 ) -> pl.DataFrame:
+    # Monthly series: put each vintage on a complete month grid so that shift(k) means k
+    # calendar months even when a month was never published (e.g. October 2025 CPI). A null
+    # base gives a null value, and the as-of join then keeps the last valid one.
+    monthly = bool((s["observed_on"].dt.day() == 1).all())
     vintages = s["realtime_start"].unique().sort().to_list()
     rows: list[tuple[dt.date, dt.date, float | None]] = []
     for v in vintages:
@@ -94,6 +98,10 @@ def _vintage_consistent(
         )
         if snap.height == 0:
             continue
+        if monthly:
+            obs = snap["observed_on"]
+            grid = pl.date_range(obs[0], obs[-1], interval="1mo", eager=True).alias("observed_on")
+            snap = grid.to_frame().join(snap, on="observed_on", how="left").sort("observed_on")
         val = snap.select(_transform(pl.col("value"), spec).last())[0, 0]
         rows.append((v, snap["observed_on"][-1], val))
     t = pl.DataFrame(

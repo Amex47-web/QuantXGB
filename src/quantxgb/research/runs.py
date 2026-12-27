@@ -24,7 +24,12 @@ def new_run_id(cfg: AppConfig) -> str:
 def resolve_run(cfg: AppConfig, run: str) -> Path:
     root = runs_root(cfg)
     if run == "latest":
-        dirs = sorted(p for p in root.glob("*") if (p / "manifest.json").exists())
+        # shuffled-label sanity runs are never what "latest" should mean downstream
+        dirs = sorted(
+            p
+            for p in root.glob("*")
+            if (p / "manifest.json").exists() and not read_manifest(p).get("shuffle_labels")
+        )
         if not dirs:
             raise FileNotFoundError("no runs yet — run `quantxgb train` first")
         return dirs[-1]

@@ -12,7 +12,9 @@ from sklearn.metrics import ndcg_score
 def rank_ic_by_date(
     df: pl.DataFrame, score: str = "score", target: str = "fwd_xs_ret", min_assets: int = 3
 ) -> pl.DataFrame:
-    """Spearman correlation between score and realised target, per decision date."""
+    """Spearman correlation between score and realised target, per decision date.
+
+    A date on which every asset gets the same score has no ranking: IC = 0, not dropped."""
     d = df.filter(pl.col(score).is_not_null() & pl.col(target).is_not_null())
     d = d.filter(pl.col(score).is_not_nan())
     out = (
@@ -20,7 +22,10 @@ def rank_ic_by_date(
         .agg(
             pl.corr(pl.col(score), pl.col(target), method="spearman").alias("ic"),
             pl.len().alias("n"),
+            (pl.col(score).n_unique() == 1).alias("_const"),
         )
+        .with_columns(pl.when("_const").then(0.0).otherwise(pl.col("ic")).alias("ic"))
+        .drop("_const")
         .filter(pl.col("n") >= min_assets)
         .sort("date")
     )

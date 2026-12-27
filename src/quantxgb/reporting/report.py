@@ -36,6 +36,10 @@ def render_run_report(run_dir: Path) -> str:
         lines.append(f"- ⚠️ Configs not frozen: {', '.join(unfrozen)} — exploratory run.")
     if m.get("shuffle_labels"):
         lines.append("- ⚠️ SANITY RUN with shuffled labels: IC must be ≈ 0.")
+    if m.get("drop_families"):
+        lines.append(f"- Ablation: dropped feature families {', '.join(m['drop_families'])}.")
+    if m.get("max_folds") is not None:
+        lines.append(f"- ⚠️ DEBUG RUN limited to {m['max_folds']} folds.")
     lines += ["", "## Out-of-sample signal quality (walk-forward, development period)", ""]
     lines.append(
         "| Model | IC mean | 95% CI | ICIR | t (NW) | % IC>0 | NDCG@5 | Top-k hit | Q-spread | Dates |"
@@ -53,6 +57,7 @@ def render_run_report(run_dir: Path) -> str:
         f"Newey–West lags: {met.get('newey_west_lags')} · folds: {met.get('n_folds')}",
         "",
     ]
+    lines += render_hypothesis_tests(met.get("hypothesis_tests") or {})
     lines += ["## IC by regime (rule-based regimes, thresholds fitted per training window)", ""]
     regimes = sorted({r for d in met.get("by_regime", {}).values() for r in d})
     if regimes:
@@ -134,6 +139,48 @@ def render_run_report(run_dir: Path) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+def render_hypothesis_tests(ht: dict[str, Any]) -> list[str]:
+    """Pre-registered H1/H2/H3 statistics (definitions: evaluation/hypothesis_tests.py)."""
+    if not ht.get("partial_ic"):
+        return []
+    xgb = ht["xgb_model"]
+    rows = [(f"H1 primary: partial IC, {xgb}", ht["partial_ic"][xgb])]
+    rows += [(f"IC difference: {k}", v) for k, v in ht["paired_ic"].items()]
+    if ht.get("partial_ic_beyond_ridge"):
+        rows.append((f"Partial IC beyond ridge, {xgb}", ht["partial_ic_beyond_ridge"]))
+    if ht.get("h2_tail_loss_minus_vol_baseline"):
+        rows.append(("H2: tail loss minus baseline (< 0)", ht["h2_tail_loss_minus_vol_baseline"]))
+    rows += [
+        (f"H3: high-vol minus rest, {k} (< 0)", v)
+        for k, v in ht.get("h3_high_vol_minus_rest", {}).items()
+    ]
+    lines = [
+        "## Pre-registered hypothesis tests",
+        "",
+        "| Test | Mean | 90% CI | t (EWC) | p (> 0) | MDE 80% | Dates |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for name, r in rows:
+        lines.append(
+            f"| {name} | {_f(r['mean'], 4)} | [{_f(r['ci_low'], 4)}, {_f(r['ci_high'], 4)}] "
+            f"| {_f(r['t'], 2)} | {_f(r['p_greater'])} | {_f(r['mde_80'], 4)} | {r['n_dates']} |"
+        )
+    tilt = ht["score_tilt"][xgb]
+    loo = ht.get("leave_one_year_out", {})
+    lines += [
+        "",
+        f"Partial IC controls: {', '.join(ht['controls'])}. {xgb} score tilt: rank correlation "
+        f"with volatility {_f(tilt['corr_vol'], 2)}, with beta {_f(tilt['corr_beta'], 2)}; median "
+        f"distinct scores per date {_f(tilt['median_distinct_scores'], 0)}.",
+    ]
+    if loo:
+        lines.append(
+            f"Partial IC leaving one year out: {_f(min(loo.values()), 4)} to "
+            f"{_f(max(loo.values()), 4)}."
+        )
+    return [*lines, ""]
 
 
 def render_backtest(bt: dict[str, Any]) -> list[str]:

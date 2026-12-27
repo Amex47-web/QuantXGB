@@ -398,8 +398,14 @@ class AppConfig(_Strict):
         return self.path(self.data.paths.artifacts)
 
     def section_hash(self, *sections: str) -> str:
-        """Stable short hash of selected config sections (for artefact keys)."""
-        payload = {s: getattr(self, s).model_dump(mode="json") for s in sections}
+        """Stable short hash of selected config sections (for artefact keys).
+
+        ``status`` is excluded: freezing a config changes no research value, so it must not
+        invalidate feature builds or runs (``all_frozen`` is checked separately).
+        """
+        payload = {
+            s: getattr(self, s).model_dump(mode="json", exclude={"status"}) for s in sections
+        }
         blob = json.dumps(payload, sort_keys=True, default=str).encode()
         return hashlib.sha256(blob).hexdigest()[:12]
 
