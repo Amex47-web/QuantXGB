@@ -39,3 +39,37 @@ findings from data verification and experiments.
   every configuration ever tried; DSR uses the full trial log.
 - SHAP values explain the ranking score (ordinal units) and are not causal.
 - **Docker image build not verified** in the development environment (daemon not running).
+
+## Findings from the 2026-12-27 pre-training audit
+Fixed before training: look-ahead shorter than a week was invisible to the leakage tests;
+freezing a config invalidated every build and run; monthly macro transforms spanned 13 months
+across the unpublished October 2025 CPI/UNRATE; seven wrong Yahoo dividends; stale feature builds
+were accepted; the holdout lock was written only after results were on disk.
+
+Still open, before training (owner decisions, see `hypothesis_proposal.md` section 7):
+- FRED daily series are posted after the close of the session on which they are marked usable, so a
+  one-session lag assumes the decision is made that evening. BAA10Y can be later around holidays.
+- NFCI is null for the first 19% of development rows (no vintage before 2011-05-25).
+- `rank:ndcg` with its default gain favours volatile assets even without a signal.
+- Early stopping on `ndcg@5` is noisy and can select only a few trees, giving tied scores. Trees per
+  fold and distinct scores per date are reported.
+
+Still open, before relying on the backtest:
+- A second backtest of the same run overwrites the first, and only one optimiser runs per config, so
+  the portfolio half of H2 (CVaR vs mean-variance) cannot be tested yet.
+- With λ = 5 the optimiser stays close to minimum variance. A zero-forecast control portfolio is
+  needed to separate signal from the low-volatility tilt.
+- No confidence interval exists for portfolio differences against `opt_momentum`.
+- PBO pools static baselines with models and uses raw returns; DSR barely deflates when trials are
+  near-identical. Treat both as weak diagnostics.
+- Only one of the four possible weekly rebalance offsets is run.
+- Reported turnover is two-way (buys plus sells), while the PRD says one-way.
+- Top-k hit rate and quantile spread break tied scores by ticker order.
+
+Minor:
+- The HMM is fitted on data that includes the inner early-stopping slice (never the test block).
+- Ledoit-Wolf shrinkage overstates the volatility of very low-volatility assets such as SHY.
+- VIXCLS has observations on some NYSE holidays, so its 252-observation window is slightly short.
+- The last bar of a fresh Yahoo snapshot can have non-final volume.
+- The 2026-10-30 holdout date has no label until prices through 2026-12-01 are ingested.
+- EEM's 2008-10-28 close and a possible extra QQQ dividend on 2011-12-27 conflict between vendors.
